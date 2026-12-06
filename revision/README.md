@@ -1,10 +1,11 @@
 # Fiches de révision
-Fiches de synthèse sur les outils et les concepts mobilisés par les projets Kerlab. Elles suivent le modèle [`_templates/fiche-revision.md`](../_templates/fiche-revision.md) et sont réécrites intégralement à chaque évolution du sujet.
+
+Fiches outils et concepts, réécrites à chaque évolution des projets.
 
 ## Outils
-| Fiche | Version de référence | Projets liés | Mise à jour |
-|---|---|---|---|
-| [Zabbix](outils/zabbix.md) | 7.0 LTS (Long Term Support) | P3 | 2026-11-22 |
+- [Hyper-V](outils/hyper-v.md)
+- [Zabbix](outils/zabbix.md)
 
 ## Concepts
-Aucune fiche pour le moment.
+- [ACL NTFS et héritage](concepts/acl-ntfs.md)
+- [Encodage et version des scripts PowerShell](concepts/encodage-scripts-powershell.md)
