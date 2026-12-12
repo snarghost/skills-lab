@@ -1,123 +1,122 @@
-# ACL NTFS et héritage — fiche de révision
-> **Catégorie :** concept · **Version de référence :** NTFS (New Technology File System), Windows 11 et Windows Server 2025 · **Mise à jour :** 2026-12-06 · **Projets liés :** `hyperv-lab-platform` (P0), `active-directory-infrastructure` (P2)
+# ACL NTFS — fiche de révision
+> **Catégorie :** concept · **Version de référence :** Windows 11 26H2 / Windows Server 2025 · **Mise à jour :** 2026-12-11 · **Projets liés :** P0 `hyperv-lab-platform` (ADR-004), P2 identité et services Windows (à venir)
 
 ## L'essentiel
-- Chaque fichier et chaque dossier NTFS porte une **ACL (Access Control List)**, c'est-à-dire une liste d'**ACE (Access Control Entries)** : qui, autoriser ou refuser, quels droits, comment ils se propagent.
-- Un nouvel objet **hérite** des ACE héritables de son parent. Une ACE héritée est marquée `(I)`.
-- Les comptes se désignent par leur **SID (Security Identifier)**, qui ne dépend pas de la langue de Windows.
-- Pour durcir un dossier : **sauvegarder** l'ACL, **ajouter** les ACE explicites, **puis couper** l'héritage, et enfin **prouver** le résultat par un test d'accès.
+- Une ACL (Access Control List) est une liste d'ACE (Access Control Entry) : chaque ACE accorde ou refuse des droits à un principal, identifié par son **SID** (Security Identifier).
+- Les ACE sont **explicites** (posées sur l'objet) ou **héritées** (venues du parent, marquées `(I)`). Les drapeaux `(OI)(CI)` propagent une ACE aux fichiers et aux sous-dossiers.
+- Durcir un dossier : poser les ACE explicites voulues, **puis** couper l'héritage ; sauvegarder l'ACL avant (`icacls /save`), car `icacls` n'a pas de mode simulation.
+- Un administrateur sans élévation travaille avec un **jeton filtré**, sans les droits du groupe Administrateurs. Une ACE **nominative** lui donne quand même l'accès et contourne un durcissement fondé sur les groupes.
+- Une configuration durcie **dérive** (bouton « Continuer » de l'Explorateur, outil tiers) : elle se contrôle automatiquement, par SID.
 
 ## Rôle et cas d'usage
-- Restreindre l'accès aux données sensibles : disques de VM (machines virtuelles), partages de fichiers, dossiers d'application.
-- Appliquer le moindre privilège : chaque compte n'obtient que les droits dont il a besoin.
-- Les ACL NTFS se combinent avec les permissions de partage (SMB (Server Message Block)) : c'est la plus restrictive des deux qui s'applique.
+- Restreindre l'accès aux données sensibles : fichiers de VM, exports, sauvegardes, partages de fichiers, dossiers d'applications.
+- Appliquer le moindre privilège par **groupes** (jamais par comptes nominatifs), pour que l'accès suive l'appartenance aux groupes et reste auditable.
+- Les ACL NTFS ne protègent pas les données hors ligne (disque retiré, VHDX copié ailleurs) : c'est le rôle du chiffrement (BitLocker).
 
 ## Fonctionnement
 ```
-C:\                         ACE héritables de la racine (dont Utilisateurs authentifiés : modification)
-└── Dossier (héritage actif)   → reçoit ces ACE, marquées (I)
-    └── Sous-dossier           → les reçoit à son tour
-
-Après durcissement :
-C:\
-└── Dossier (héritage coupé)   → 3 ACE explicites (OI)(CI)F : Système, Administrateurs, Administrateurs Hyper-V
-    └── Sous-dossier           → hérite de ces 3 ACE, marquées (I)
-        └── fichier.vhdx       → les 3 ACE héritées + une ACE explicite posée par l'application (compte de la VM)
+Processus (jeton d'accès : SID utilisateur + SID des groupes actifs)
+        │  demande : lecture sur C:\Hyper-V\VMs\vm1\disk.vhdx
+        ▼
+Descripteur de sécurité de l'objet
+  ├─ Propriétaire
+  └─ DACL (liste d'ACE, refus explicites en premier)
+       ├─ ACE explicite : S-1-5-32-544  Contrôle total  (OI)(CI)
+       ├─ ACE explicite : NT VIRTUAL MACHINE\<GUID>  (posée par Hyper-V)
+       └─ ACE héritée   : S-1-5-18      Contrôle total  (I)
+        │
+        ▼
+Accès accordé si une ACE couvre le droit demandé pour un SID du jeton, sans refus prioritaire
 ```
-L'évaluation des droits combine toutes les ACE qui s'appliquent au compte et à ses groupes. Un **refus explicite** l'emporte sur une autorisation.
+- **Jeton filtré (UAC, User Account Control)** : à l'ouverture de session, un administrateur reçoit deux jetons. Le jeton courant n'active pas le groupe Administrateurs ; le jeton complet n'est utilisé qu'après élévation. Un dossier réservé à Administrateurs est donc refusé à une console non élevée, mais pas si une ACE nomme le compte lui-même.
+- **Héritage** : une ACE avec `(OI)` s'applique aux fichiers, `(CI)` aux sous-dossiers. Couper l'héritage (`/inheritance:r`) retire les ACE venues du parent ; les ACE explicites restent.
+- **Comptes virtuels Hyper-V** : chaque VM s'exécute sous `NT VIRTUAL MACHINE\<GUID de la VM>`. Hyper-V pose une ACE explicite pour ce compte sur les fichiers de la VM quand il les crée ou les rattache.
 
 ## Notions clés
-- **ACE explicite / héritée :** l'ACE explicite est posée sur l'objet lui-même ; l'ACE héritée provient d'un parent, et `icacls` l'affiche avec `(I)`.
-- **Indicateurs de propagation :**
-
-| Indicateur | Signification |
-|---|---|
-| `(OI)` Object Inherit | s'applique aux fichiers contenus |
-| `(CI)` Container Inherit | s'applique aux sous-dossiers |
-| `(IO)` Inherit Only | ne s'applique pas au dossier lui-même, seulement à son contenu |
-
-- **Droits courants :** `R` lecture, `RX` lecture et exécution, `M` modification (dont la suppression), `F` contrôle total (dont la modification des permissions).
-- **Propriétaire :** il peut toujours modifier l'ACL. C'est un filet de sécurité contre le blocage.
-- **SID bien connus :**
-
-| SID | Compte |
-|---|---|
-| `S-1-5-18` | SYSTEM |
-| `S-1-5-32-544` | Administrateurs |
-| `S-1-5-32-545` | Utilisateurs |
-| `S-1-5-11` | Utilisateurs authentifiés |
-| `S-1-5-32-578` | Administrateurs Hyper-V |
-| `S-1-5-83-0` | Machines virtuelles (`NT VIRTUAL MACHINE\Virtual Machines`) |
-
-- **UAC (User Account Control) :** un administrateur en session non élevée n'utilise pas les droits du groupe Administrateurs. Un dossier réservé aux Administrateurs lui est donc refusé sans élévation.
+- **SID** : identifiant unique et stable d'un principal. Les groupes intégrés ont des SID bien connus, identiques sur toutes les machines et dans toutes les langues : `S-1-5-18` Système, `S-1-5-32-544` Administrateurs, `S-1-5-32-545` Utilisateurs, `S-1-5-11` Utilisateurs authentifiés, `S-1-5-32-578` Administrateurs Hyper-V. Un compte local a un SID `S-1-5-21-<machine>-<RID>`. Comparer des SID plutôt que des noms rend un contrôle indépendant de la langue.
+- **DACL** (Discretionary ACL) : la liste des autorisations. La SACL (System ACL) décrit l'audit.
+- **Droits simplifiés `icacls`** : `F` contrôle total, `M` modification, `RX` lecture et exécution, `R` lecture, `W` écriture.
+- **Drapeaux** : `(OI)` héritage par les fichiers, `(CI)` par les dossiers, `(IO)` hérité seulement (ne s'applique pas à l'objet lui-même), `(I)` ACE héritée.
+- **Dérive de configuration** : écart entre l'état attendu et l'état réel, apparu après coup. On la détecte par un contrôle, on la corrige par une procédure, et on en traite la cause.
 
 ## Commandes et chemins utiles
 **Lire**
 ```powershell
-icacls C:\Dossier
-(Get-Acl C:\Dossier).Owner
+icacls C:\Hyper-V                                   # ACE de l'objet ; (I) = héritée
+icacls C:\Hyper-V /T /C | Select-String '<compte>'  # occurrences d'un compte dans l'arborescence
+(Get-Acl C:\Hyper-V).AreAccessRulesProtected        # True = héritage coupé
+(Get-Acl C:\Hyper-V).GetAccessRules($true, $false, [System.Security.Principal.SecurityIdentifier])   # ACE explicites, en SID
 ```
 **Sauvegarder et restaurer**
 ```powershell
-icacls C:\Dossier /save "$env:USERPROFILE\Documents\acl-dossier.txt" /T
-icacls C:\ /restore "$env:USERPROFILE\Documents\acl-dossier.txt"   # /restore prend le dossier PARENT
+icacls C:\Hyper-V /save "$env:USERPROFILE\Documents\acl-avant.txt" /T /C
+icacls C:\ /restore "$env:USERPROFILE\Documents\acl-avant.txt"        # depuis le dossier PARENT
 ```
-**Durcir (ajouter, puis couper l'héritage)**
+**Modifier**
 ```powershell
-icacls C:\Dossier /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F'
-icacls C:\Dossier /inheritance:r     # r : retire les ACE héritées ; d : les convertit en explicites ; e : réactive l'héritage
+icacls C:\Hyper-V /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F'   # remplace les droits de ces SID
+icacls C:\Hyper-V /inheritance:r                                           # coupe l'héritage, retire les ACE héritées
+icacls C:\Hyper-V /remove:g '<poste>\<compte>'                             # retire les autorisations d'un compte
 ```
-**Prouver**
+Le préfixe `*` indique un SID et non un nom.
+
+**Tester l'effet réel**
 ```powershell
-# Dans une session NON élevée : doit renvoyer un accès refusé
-Get-ChildItem C:\Dossier
-([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
-  [Security.Principal.WindowsBuiltInRole]::Administrator)   # False = session non élevée
+([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+Get-ChildItem C:\Hyper-V    # dans une console non élevée : accès refusé attendu
 ```
 
 ## Ports, protocoles et flux
-Sans objet : les ACL NTFS sont évaluées localement par le système de fichiers. À distance, elles s'appliquent en plus des permissions de partage SMB (port 445/TCP).
+Sans objet en local. Sur un partage réseau (SMB, port TCP 445), l'accès effectif est le plus restrictif entre les permissions du partage et les permissions NTFS.
 
 ## Bonnes pratiques et configuration de référence
-- Accorder les droits à des **groupes**, jamais à des comptes nominatifs.
-- Désigner les comptes intégrés par leur **SID** dans les scripts, pour qu'ils fonctionnent dans toutes les langues de Windows.
-- Ne pas créer de données sensibles à la racine d'un volume sans revoir l'héritage : la racine de `C:` accorde la modification de son contenu aux Utilisateurs authentifiés.
-- Toujours **sauvegarder** une ACL avant de la modifier (`icacls` n'a pas d'option de simulation).
-- **Ajouter les ACE explicites avant de couper l'héritage**, pour que l'objet ne se retrouve jamais sans droits.
-- En production, poser les ACL par script ou par GPO (Group Policy Object), et chiffrer les volumes sensibles (BitLocker).
+- Accorder les droits à des **groupes**, désignés par SID dans les scripts.
+- Ordre : sauvegarder (`/save`), poser les ACE explicites (`/grant:r`), couper l'héritage (`/inheritance:r`), contrôler (`icacls`), tester sans élévation.
+- Référence pour un dossier de VM : héritage coupé ; Système, Administrateurs, Administrateurs Hyper-V en `(OI)(CI)F` ; ACE des comptes virtuels posées par Hyper-V.
+- Déposer des fichiers dans un dossier durci depuis une session élevée (`Copy-Item`), pas par l'Explorateur.
+- Contrôler régulièrement la conformité (script en lecture seule, supervision) et documenter la correction dans un runbook.
+- Compléter par le chiffrement du volume pour la protection hors ligne.
 
 ## Pièges et points d'attention
-- **L'Explorateur et le bouton « Continuer » :** sur un dossier refusé, il propose « Continuer », puis ajoute le compte personnel en contrôle total dans une ACE explicite. Le durcissement est alors annulé sans qu'on le voie.
-- **`/restore` prend le dossier parent,** pas le dossier sauvegardé : les chemins enregistrés y sont relatifs.
-- **Le dossier courant d'une invite ne dit pas si la session est élevée :** se fier au titre de la fenêtre, ou à `IsInRole`.
-- **Un fichier copié** prend les ACE héritées du dossier de destination, et perd les ACE explicites posées par une application.
-- **Les noms de groupes sont localisés** (« Administrateurs », « Administrators ») : un script qui les utilise ne fonctionne que dans une seule langue.
+- **Bouton « Continuer » de l'Explorateur** sur un dossier refusé : il ajoute une ACE en contrôle total pour le compte courant, de façon permanente. Le durcissement est annulé pour tous les programmes lancés par ce compte, même sans élévation.
+- **Couper l'héritage avant de poser les ACE explicites** peut retirer tout accès, y compris celui de l'administrateur qui fait la manipulation.
+- **`icacls /restore`** se lance depuis le dossier parent de celui qui a été sauvegardé.
+- **VHDX copié à la main** : il n'a pas l'ACE du compte virtuel de la VM, qui refuse de démarrer (« accès refusé »). Rattacher le disque par Hyper-V.
+- **Les ACE `NT VIRTUAL MACHINE\<GUID>`** dans un dossier de VM sont légitimes : ne pas les supprimer lors d'un nettoyage.
+- **Noms localisés** : `BUILTIN\Administrateurs` sur un Windows français, `BUILTIN\Administrators` en anglais. Un script qui compare des noms casse d'une langue à l'autre.
+- **Le dossier courant de l'invite ne dit pas si la session est élevée** : vérifier le titre de la fenêtre ou `IsInRole(Administrator)`.
 
 ## Méthode de dépannage
-- **Accès refusé inattendu**
-  1. Vérifier que la session est élevée, si le droit passe par le groupe Administrateurs.
-  2. Lire l'ACL (`icacls`) et l'appartenance aux groupes (`whoami /groups`).
-  3. Rechercher un refus explicite, ou une ACE manquante après une copie.
-  4. Causes fréquentes : session non élevée, fichier copié depuis un autre emplacement, héritage coupé sans ACE explicite.
-- **Droits trop larges**
-  1. Repérer les ACE héritées `(I)` qui viennent de la racine du volume.
-  2. Couper l'héritage après avoir posé les ACE nécessaires.
+**Contrôle d'ACL en KO**
+1. Afficher le détail du contrôle (`Format-List`) : héritage, SID présents.
+2. `icacls <racine>` : repérer l'ACE en trop, manquante ou modifiée.
+3. `icacls <racine> /T /C | Select-String '<compte>'` : ACE explicites plus bas (lignes sans `(I)`).
+4. Causes fréquentes : « Continuer » dans l'Explorateur, héritage réactivé, droits modifiés à la main.
+5. Sauvegarder (`/save`), corriger (`/remove:g`, `/grant:r` ou `/inheritance:r`), revérifier, tester sans élévation.
+
+**VM « accès refusé » au démarrage**
+1. `icacls <fichier>.vhdx` : présence de l'ACE `NT VIRTUAL MACHINE\<GUID>` ?
+2. Causes fréquentes : disque copié à la main, ACE supprimée par un nettoyage.
+3. Rattacher le disque par Hyper-V (`Add-VMHardDiskDrive`) ou restaurer l'ACL sauvegardée.
 
 ## Comparaison avec les alternatives
-| | ACL NTFS | Permissions POSIX (Linux) | ACL POSIX (`setfacl`) |
-|---|---|---|---|
-| Granularité | nombreuses ACE par objet, droits fins | propriétaire, groupe, autres | ACE supplémentaires par utilisateur ou groupe |
-| Héritage | natif, par indicateurs `(OI)(CI)` | aucun (sauf bit setgid sur les dossiers) | ACL par défaut sur les dossiers |
-| Refus explicite | oui | non | non |
+| Mécanisme | Protège contre | Ne protège pas contre |
+|---|---|---|
+| ACL NTFS | Accès local ou réseau par un compte non autorisé | Lecture hors ligne du disque |
+| Chiffrement (BitLocker) | Vol du disque, lecture hors ligne | Accès depuis le Windows démarré par un compte autorisé |
+| Permissions de partage SMB | Accès réseau | Accès local |
+
+Les trois sont complémentaires.
 
 ## Questions d'entretien
-- **« Que se passe-t-il si un dossier de VM est lisible par tous les utilisateurs de l'hôte ? »**
-  N'importe quel compte peut copier un disque virtuel et l'exploiter hors ligne : pour un contrôleur de domaine, la base `NTDS.dit` et les empreintes de mots de passe, sans authentification ni journal sur le contrôleur. Il peut aussi altérer le disque.
-- **« Comment durcissez-vous les permissions d'un dossier sans vous bloquer ? »**
-  Sauvegarder l'ACL, ajouter les ACE explicites nécessaires, couper l'héritage, puis vérifier par un test d'accès en session non élevée. Le propriétaire peut toujours rétablir les droits.
-- **« Pourquoi utiliser des SID dans les scripts ? »**
-  Les noms des comptes intégrés dépendent de la langue de Windows ; les SID sont identiques partout.
+- **Comment restreindre un dossier sensible à quelques groupes ?** Sauvegarde de l'ACL ; ACE explicites pour les groupes, désignés par SID, avec `(OI)(CI)` ; coupure de l'héritage ; contrôle ; test depuis un compte non autorisé ; documentation et contrôle régulier.
+- **Pourquoi un administrateur n'accède-t-il pas à un dossier réservé au groupe Administrateurs ?** UAC : sans élévation, son jeton n'active pas le groupe Administrateurs. Il faut élever la session, pas ajouter une ACE nominative.
+- **Une VM ne démarre plus après la copie de son disque : pourquoi ?** Le compte virtuel de la VM n'a pas d'ACE sur le nouveau fichier ; Hyper-V la pose seulement quand il rattache le disque.
+- **Comment détecter une dérive des permissions ?** Un contrôle automatisé, en lecture seule, qui compare l'état observé à l'état attendu (héritage, SID, droits, drapeaux) et renvoie un code de sortie exploitable par la supervision ; correction par runbook, après sauvegarde.
+- **Pourquoi comparer des SID plutôt que des noms ?** Les SID des groupes intégrés sont stables et identiques partout ; les noms dépendent de la langue et peuvent être renommés.
 
 ## Références
-- Microsoft Learn : [commande `icacls`](https://learn.microsoft.com/windows-server/administration/windows-commands/icacls).
-- Microsoft Learn : [identificateurs de sécurité bien connus](https://learn.microsoft.com/windows-server/identity/ad-ds/manage/understand-security-identifiers).
+- Microsoft Learn : `icacls` (référence des commandes Windows).
+- Microsoft Learn : Security identifiers (SID bien connus).
+- Microsoft Learn : How User Account Control works.
+- Microsoft Learn : Access control lists (ACL, ACE, héritage).
