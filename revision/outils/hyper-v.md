@@ -1,154 +1,106 @@
 # Hyper-V — fiche de révision
-> **Catégorie :** outil · **Version de référence :** Hyper-V de Windows 11 Pro 26H2 et de Windows Server 2025 · **Mise à jour :** 2026-12-06 · **Projets liés :** `hyperv-lab-platform` (P0)
+> **Catégorie :** outil · **Version de référence :** Hyper-V de Windows 11 Pro 26H2 et Windows Server 2025 · **Mise à jour :** 2026-12-13 · **Projets liés :** hyperv-lab-platform
 
 ## L'essentiel
-- Hyper-V est un hyperviseur de **type 1** : il se charge avant Windows, et Windows devient la **partition racine**.
-- Chaque VM (machine virtuelle) est une **partition enfant** sans accès direct au matériel. Ses entrées-sorties passent par le **VMBus** et sont servies par la racine.
-- Redémarrer l'hôte arrête **toutes** ses VM. En production, on les déplace d'abord (Live Migration).
-- Une VM est un ensemble de fichiers (`.vmcx`, `.vmrs`, `.vmgs`, `.vhdx`, `.avhdx`) : on les range **dans un dossier par VM**, sur un volume dimensionné et protégé.
-- Qui a accès aux fichiers d'une VM a accès à la VM : les dossiers de stockage sont réservés à SYSTEM, aux Administrateurs et aux Administrateurs Hyper-V.
+- Hyper-V est un hyperviseur de **type 1** : il tourne directement sur le matériel ; Windows lui-même devient la **partition racine**, les VM sont des **partitions enfants**.
+- Standard d'une VM moderne : **génération 2** (UEFI, Secure Boot, vTPM), disque **VHDX**, **mémoire dynamique**, **services d'intégration** actifs.
+- Pour une VM Linux, Secure Boot reste actif avec le modèle **`MicrosoftUEFICertificateAuthority`**.
+- Une VM accède à son disque sous son **compte virtuel** `NT VIRTUAL MACHINE\<VMId>`, autorisé sur le fichier VHDX par Hyper-V.
+- Risques d'exploitation majeurs : volume des VM plein (VM en pause), surallocation des disques et de la mémoire, redémarrage de l'hôte qui arrête toutes les VM.
 
 ## Rôle et cas d'usage
-- **Serveurs :** rôle Hyper-V de Windows Server, seul ou en cluster de basculement (haute disponibilité, Live Migration, Hyper-V Replica).
-- **Postes :** fonctionnalité Hyper-V de Windows 10/11 Pro et Enterprise, pour des labs et du développement. Pas de cluster, pas de Replica, pas de Live Migration entre hôtes.
-- **Sans qu'on le voie :** le même hyperviseur sert à WSL2, à Windows Sandbox, à la VBS (Virtualization-Based Security) et à Azure.
-- **Quand ne pas l'utiliser :** sur Windows Home (non pris en charge), ou si l'on doit faire tourner un autre hyperviseur de type 1 sur la même machine.
+- Virtualiser des serveurs Windows et Linux sur un poste ou un serveur Windows, sans licence d'hyperviseur supplémentaire.
+- En entreprise : hôtes Windows Server (installation Core), en cluster de basculement avec stockage partagé et Live Migration.
+- Coexiste avec WSL2, VBS (Virtualization-Based Security) et, via WHP (Windows Hypervisor Platform), avec VMware Workstation : tous utilisent le même hyperviseur.
 
 ## Fonctionnement
 ```
-┌──────────────────┬─────────────────┬─────────────────┐
-│ Partition racine │ Partition enfant│ Partition enfant│
-│ Windows (hôte)   │ VM 1            │ VM 2            │
-│ pilotes réels,   │ pilotes VSC     │ pilotes VSC     │
-│ VMMS, vmwp, VSP  │                 │                 │
-│        ▲─────────┴──── VMBus ──────┴─────────────────┤
-├──────────────────────────────────────────────────────┤
-│ Hyperviseur (hvix64 Intel / hvax64 AMD), type 1      │
-├──────────────────────────────────────────────────────┤
-│ Matériel : processeur avec VT-x/AMD-V et SLAT        │
-└──────────────────────────────────────────────────────┘
+            Matériel (VT-x / AMD-V, SLAT)
+   ┌──────────────── Hyperviseur ────────────────┐
+   │  Partition racine (Windows)   Partitions enfants (VM)
+   │  vmms : gestion des VM        Système invité
+   │  vmwp.exe : un par VM  <──VMBus──>  pilotes synthétiques
+   └──────────────────────────────────────────────┘
 ```
-1. **Démarrage :** le chargeur de Windows lance l'hyperviseur (`hypervisorlaunchtype Auto` dans le BCD (Boot Configuration Data)), puis démarre Windows dans la partition racine.
-2. **Hyperviseur :** il ordonnance les processeurs et cloisonne la mémoire (SLAT). Il ne gère ni disques, ni réseau.
-3. **Partition racine :** elle détient les vrais pilotes et la pile de virtualisation :
-   - le service **VMMS** (Virtual Machine Management Service) ;
-   - un processus **`vmwp.exe`** par VM, exécuté sous le compte virtuel de la VM (`NT VIRTUAL MACHINE\<GUID>`) ;
-   - les **VSP** (Virtualization Service Providers) et le commutateur virtuel (`vmswitch`).
-4. **Partition enfant :** ses pilotes synthétiques, les **VSC** (Virtualization Service Clients, livrés par les services d'intégration), envoient leurs requêtes sur le VMBus vers les VSP de la racine.
-5. **Activer Hyper-V** n'ajoute pas l'hyperviseur, qui peut déjà tourner pour WSL2 ou la VBS : on installe la **pile de gestion** (VMMS, VSP, `vmswitch`, outils). Un redémarrage est nécessaire pour charger ces pilotes.
+- **vmms** (Virtual Machine Management Service) gère les VM ; **vmwp.exe** (un processus par VM, sous le compte virtuel de la VM) exécute ses périphériques et ouvre ses fichiers.
+- Le **VMBus** relie la VM à la partition racine ; les pilotes synthétiques (disque, réseau, mémoire) et les services d'intégration passent par lui. Ils sont inclus dans les noyaux Linux récents (`hv_vmbus`, `hv_storvsc`, `hv_netvsc`, `hv_balloon`, `hv_utils`).
 
 ## Notions clés
-- **Type 1 / type 2 :** le type 1 s'exécute directement sur le matériel (Hyper-V, ESXi, KVM) ; le type 2 s'exécute comme une application sur un système hôte (VMware Workstation et VirtualBox, en mode classique).
-- **VT-x / AMD-V :** extensions du processeur qui permettent d'exécuter le noyau d'un invité en isolation.
-- **SLAT (Second Level Address Translation) :** traduction matérielle des adresses mémoire de l'invité vers celles de l'hôte (EPT (Extended Page Tables) chez Intel, NPT (Nested Page Tables) chez AMD). Obligatoire pour Hyper-V.
-- **Partition racine / enfant :** espaces d'exécution isolés créés par l'hyperviseur. À ne pas confondre avec une partition de disque (`C:`, `D:`).
-- **WHP (Windows Hypervisor Platform) :** API qui permet à un logiciel tiers (VMware Workstation, par exemple) de fonctionner au-dessus de l'hyperviseur Windows, avec des performances moindres.
-- **HCS (Host Compute Service) :** service léger qu'utilise WSL2 pour créer sa VM utilitaire, sans la pile de gestion complète.
-- **Fichiers d'une VM :**
-
-| Fichier | Contenu |
-|---|---|
-| `.vmcx` | configuration |
-| `.vmrs` | état d'exécution (mémoire d'une VM enregistrée) |
-| `.vmgs` | état de l'invité (génération 2) : variables UEFI (Unified Extensible Firmware Interface), vTPM (Trusted Platform Module virtuel) |
-| `.vhdx` | disque virtuel |
-| `.avhdx` | disque de différenciation d'un point de contrôle |
-
-- **Default Switch :** commutateur interne avec NAT (Network Address Translation) et DHCP (Dynamic Host Configuration Protocol) automatiques. Sa plage d'adresses peut changer au redémarrage : il ne convient pas à un plan d'adressage d'entreprise.
-- **Groupe Administrateurs Hyper-V (`S-1-5-32-578`) :** permet de gérer les VM sans être administrateur de l'hôte (moindre privilège).
+- **Génération 1 / 2 :** la 1 émule un BIOS et du matériel ancien (IDE, MBR) ; la 2 utilise l'UEFI, démarre sur un disque SCSI (table GPT), n'a que des périphériques synthétiques et permet Secure Boot et le vTPM. La génération ne se change pas après la création.
+- **Modèles Secure Boot :** `MicrosoftWindows` (défaut, chargeurs Windows seulement) ; `MicrosoftUEFICertificateAuthority` (chargeurs tiers signés par Microsoft, dont le `shim` des distributions Linux).
+- **VHDX :** jusqu'à 64 To, journal des métadonnées, alignement 4 Ko. Types :
+  - **fixe** : tout l'espace réservé à la création ; performances prévisibles ;
+  - **dynamique** : grossit avec les écritures ; économe, mais risque de **surallocation** ;
+  - **différenciation** : enfant lié à un parent en lecture seule ; le parent ne doit jamais être modifié ; un point de contrôle crée un disque de différenciation (`.avhdx`).
+- **Mémoire dynamique :** démarrage, minimum, maximum, tampon, poids. Ajout à chaud et « ballon » pour reprendre la mémoire au repos. C'est la **somme des mémoires de démarrage** qui doit tenir dans la mémoire de l'hôte.
+- **Services d'intégration :** pulsation, arrêt propre, synchronisation de l'heure, échange de données, VSS (sauvegarde cohérente), services d'invité.
+- **Compte virtuel :** `NT VIRTUAL MACHINE\<VMId>`, un par VM ; Hyper-V pose son ACE `(R,W)` sur le VHDX au rattachement.
 
 ## Commandes et chemins utiles
-**Vérifier les prérequis et l'état de l'hôte**
 ```powershell
-Get-ComputerInfo -Property OSDisplayVersion, OsBuildNumber, HyperV*   # HyperVisorPresent, prérequis
-(Get-CimInstance Win32_Processor).Name
-Get-WindowsOptionalFeature -Online | Where-Object FeatureName -match 'Hyper-V|VirtualMachinePlatform|HypervisorPlatform'
-(Get-CimInstance -Namespace root\Microsoft\Windows\DeviceGuard -ClassName Win32_DeviceGuard).VirtualizationBasedSecurityStatus  # 2 = VBS active
-bcdedit /enum '{current}' | Select-String hypervisorlaunchtype
-```
-**Installer**
-```powershell
-# Windows 10/11
-Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-All -All -NoRestart
-# Windows Server (rôle et outils PowerShell, sans interface graphique)
-Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
-```
-**Contrôler la pile et l'hôte**
-```powershell
-Get-Service vmms
-(Get-Command -Module Hyper-V).Count
-Get-VMHost | Format-List LogicalProcessorCount, MemoryCapacity, VirtualMachinePath, VirtualHardDiskPath
-Get-VMSwitch
-```
-**Paramétrer le stockage par défaut**
-```powershell
+# Hôte
+Get-VMHost | Format-List VirtualMachinePath, VirtualHardDiskPath
 Set-VMHost -VirtualMachinePath 'C:\Hyper-V\VMs' -VirtualHardDiskPath 'C:\Hyper-V\VMs'
+
+# Créer une VM Linux de génération 2
+New-VM -Name KER-TST01 -Generation 2 -MemoryStartupBytes 2GB -NoVHD -Path 'C:\Hyper-V\VMs'
+Set-VMFirmware -VMName KER-TST01 -SecureBootTemplate MicrosoftUEFICertificateAuthority
+New-VHD -Path <chemin>.vhdx -SizeBytes 40GB -Dynamic -BlockSizeBytes 1MB
+Add-VMHardDiskDrive -VMName KER-TST01 -Path <chemin>.vhdx
+Set-VMMemory -VMName KER-TST01 -DynamicMemoryEnabled $true -StartupBytes 2GB -MinimumBytes 512MB -MaximumBytes 4GB
+Set-VMFirmware -VMName KER-TST01 -FirstBootDevice (Get-VMHardDiskDrive -VMName KER-TST01)
+
+# Vérifier
+Get-VM KER-TST01 | Format-List State, MemoryAssigned, MemoryDemand, VMId
+Get-VMIntegrationService -VMName KER-TST01
+Get-VHD <chemin>.vhdx | Format-List VhdType, Size, FileSize
+
+# Arrêter
+Stop-VM KER-TST01            # arrêt propre par les services d'intégration
+Stop-VM KER-TST01 -TurnOff   # coupure brutale, en dernier recours
 ```
-**Chemins par défaut à l'installation**
-- configuration : `C:\ProgramData\Microsoft\Windows\Hyper-V` ;
-- disques : `C:\ProgramData\Microsoft\Windows\Virtual Hard Disks`.
 
 ## Ports, protocoles et flux
 | Source | Destination | Port | Protocole | Rôle |
 |---|---|---|---|---|
-| Poste d'administration | Hôte Hyper-V | 5985 / 5986 | WinRM (Windows Remote Management) en HTTP / HTTPS | PowerShell à distance, Windows Admin Center |
-| Poste d'administration | Hôte Hyper-V | 135, puis ports RPC dynamiques | DCOM / WMI (Windows Management Instrumentation) | Gestionnaire Hyper-V à distance |
+| VM | Partition racine | — | VMBus (mémoire partagée) | Périphériques synthétiques, services d'intégration |
+| Poste d'administration | Hôte | 5985 / 5986 | WinRM (HTTP / HTTPS) | Administration PowerShell à distance |
+| Hôte | VM Windows | — | PowerShell Direct (VMBus) | Administration sans réseau |
 | Hôte A | Hôte B | 6600 | TCP | Live Migration |
-| Hôte principal | Hôte de réplication | 80 / 443 | HTTP / HTTPS | Hyper-V Replica |
-| Racine | VM (même hôte) | — | VMBus (mémoire partagée) | PowerShell Direct, services d'intégration : aucun flux réseau |
 
 ## Bonnes pratiques et configuration de référence
-- Hôte **à jour, sur une version supportée** ; en production, en **Windows Server Core**, sans interface graphique, administré à distance.
-- **Système de l'hôte et stockage des VM sur des volumes distincts** ; en cluster, stockage partagé (SAN (Storage Area Network), SMB 3 (Server Message Block) ou CSV (Cluster Shared Volumes)).
-- **Un dossier par VM**, pour la configuration, les disques et les points de contrôle.
-- **Seuil d'espace libre supervisé** sur le volume des VM, et sur le volume système.
-- **Permissions NTFS restreintes** sur les dossiers de stockage : SYSTEM, Administrateurs, Administrateurs Hyper-V. Volumes chiffrés avec BitLocker.
-- **VBS conservée** : elle protège les identifiants et l'intégrité du noyau de l'hôte.
-- **Actions d'arrêt et de démarrage automatiques** réglées sur chaque VM.
+- Hôte supporté et à jour **avant** d'activer Hyper-V ; un dossier par VM ; VM et sauvegardes sur des disques physiques différents.
+- Dossiers des VM réservés aux administrateurs ; dépôt de fichiers depuis une session élevée.
+- VM en génération 2, Secure Boot actif, disque en tête de l'ordre de démarrage.
+- Surveiller l'espace libre, la surallocation des disques et la pression mémoire.
 
 ## Pièges et points d'attention
-- `WindowsProductName` peut afficher « Windows 10 » sur un Windows 11 : se fier au numéro de build (22000 ou plus).
-- `HyperVisorPresent : True` avant l'activation de Hyper-V est normal si WSL2, la VBS ou WHP est activé. Les champs `HyperVRequirement*` sont alors vides.
-- La fonctionnalité `Microsoft-Hyper-V-Hypervisor` peut être à `Disabled` alors que l'hyperviseur tourne : elle désigne le paquet, pas le moteur.
-- Un volume plein met les VM en **pause** (`Paused-Critical`). Si c'est le volume système, l'hôte entier est dégradé.
-- Un VHDX copié à la main n'a pas l'ACE (Access Control Entry) du compte de la VM : le démarrage échoue avec un accès refusé. Il faut le rattacher par Hyper-V.
-- Un point de contrôle n'est pas une sauvegarde : son `.avhdx` grossit tant qu'il existe et dépend du disque parent.
+- Volume des VM plein : les VM passent en **pause** (`Paused-Critical`), pas à l'arrêt.
+- Redémarrer l'hôte arrête toutes ses VM.
+- Un VHDX copié à la main n'a pas l'ACE du compte virtuel : « accès refusé » au démarrage. Le rattacher par Hyper-V.
+- Désactiver Secure Boot pour « faire démarrer » une VM Linux : mauvais réflexe, changer de modèle.
+- Deux sources d'heure (hôte et NTP) dans une VM : l'horloge saute, Kerberos refuse au-delà de 5 minutes d'écart.
 
 ## Méthode de dépannage
-- **L'activation est impossible ou la fonctionnalité est absente**
-  1. Vérifier l'édition de Windows (Pro, Enterprise ou Server).
-  2. Vérifier `systeminfo` et `Get-ComputerInfo -Property HyperV*` : la virtualisation doit être activée dans le firmware, et le processeur doit offrir la SLAT.
-  3. Causes fréquentes : virtualisation désactivée dans l'UEFI, édition Home.
-- **Une VM ne démarre pas : « accès refusé » sur son disque**
-  1. Lire l'ACL du VHDX avec `icacls`.
-  2. Vérifier la présence de `NT VIRTUAL MACHINE\<GUID de la VM>`.
-  3. Cause fréquente : disque copié ou déplacé à la main. Le rattacher avec `Add-VMHardDiskDrive` ou `Set-VMHardDiskDrive`.
-- **Une VM est en `Paused-Critical`**
-  1. Vérifier l'espace libre du volume qui porte ses disques (`Get-Volume`).
-  2. Libérer de l'espace (points de contrôle obsolètes, fichiers inutiles), puis reprendre la VM avec `Resume-VM`.
+- **La VM ne démarre pas (firmware) :** modèle Secure Boot, puis ordre de démarrage, puis présence du disque.
+- **« Accès refusé » au démarrage :** `icacls` sur le VHDX, ACE du compte virtuel, rattachement par Hyper-V.
+- **VM en pause :** espace libre du volume, libérer de l'espace, reprendre la VM.
+- **VM lente :** mémoire attribuée et demandée, pression mémoire de l'hôte, disque dynamique sur un disque lent.
 
 ## Comparaison avec les alternatives
 | | Hyper-V | VMware ESXi | Proxmox VE |
 |---|---|---|---|
-| Type | 1 | 1 | 1 (KVM) |
-| Système de gestion | Windows (partition racine) | VMkernel dédié | Debian |
-| Gestion centralisée | Windows Admin Center, SCVMM (System Center Virtual Machine Manager), cluster de basculement | vCenter | interface web intégrée, cluster natif |
-| Licences | incluses dans Windows Server | payantes (offre Broadcom) | libre, support payant optionnel |
-| Point fort | intégration AD (Active Directory), Azure et Windows | maturité et écosystème | coût, conteneurs LXC (Linux Containers) intégrés |
+| Type | 1 (dans Windows) | 1 | 1 (KVM sur Debian) |
+| Licence | Incluse dans Windows | Commerciale | Libre, support payant |
+| Gestion | PowerShell, Gestionnaire Hyper-V, WAC, SCVMM | vCenter | Interface web, API |
+| Point fort | Intégration Windows et AD | Écosystème, maturité | Coût, conteneurs LXC intégrés |
 
 ## Questions d'entretien
-- **« Hyper-V sur Windows 11, c'est un hyperviseur de type 1 ou 2 ? »**
-  Type 1 : l'hyperviseur se charge avant Windows, qui devient la partition racine. Il est activé comme une fonctionnalité, mais il ne s'exécute pas « dans » Windows.
-- **« Que se passe-t-il pour les VM quand on patche l'hôte ? »**
-  Le redémarrage de la racine arrête l'hyperviseur et toutes les VM, selon leur action d'arrêt automatique. En production, on les déplace d'abord vers un autre nœud du cluster par Live Migration, ou on planifie une fenêtre de maintenance.
-- **« Pourquoi ne pas installer l'interface graphique sur un hôte Hyper-V ? »**
-  Pour réduire la surface d'attaque, le nombre de correctifs, donc de redémarrages, et la consommation de ressources. On administre à distance (Gestionnaire Hyper-V, Windows Admin Center, PowerShell par WinRM).
-- **« Où stockez-vous les VM, et pourquoi ? »**
-  Sur un volume distinct du système, idéalement partagé entre hôtes ; un dossier par VM ; seuil d'espace supervisé ; sauvegardes sur un autre support. Le choix se justifie par les performances, la disponibilité et l'exploitation.
-- **« Pourquoi protéger les dossiers des VM par des ACL strictes ? »**
-  Un VHDX lisible permet de copier un disque hors ligne. Pour un contrôleur de domaine, c'est la base `NTDS.dit`, avec les empreintes de tous les mots de passe, sans authentification ni trace sur le contrôleur.
+- **Génération 1 ou 2 ?** Génération 2 pour tout système 64 bits récent : UEFI, Secure Boot, vTPM, périphériques synthétiques ; la génération 1 pour les systèmes anciens seulement ; choix définitif.
+- **Fixe ou dynamique ?** Fixe pour les charges sensibles à la latence ou critiques ; dynamique ailleurs, avec supervision de la surallocation ; citer le risque `Paused-Critical`.
+- **Pourquoi une VM refuse-t-elle de démarrer sur un VHDX copié ?** Le processus de la VM ouvre le fichier sous le compte virtuel de la VM ; une copie n'a pas son ACE ; on rattache le disque par Hyper-V.
+- **Mémoire dynamique : qu'est-ce qui doit tenir dans la mémoire de l'hôte ?** La somme des mémoires de démarrage, pour pouvoir redémarrer toutes les VM.
 
 ## Références
-- Microsoft Learn : [configuration requise de Hyper-V sous Windows](https://learn.microsoft.com/virtualization/hyper-v-on-windows/reference/hyper-v-requirements).
-- Microsoft Learn : [architecture de Hyper-V](https://learn.microsoft.com/virtualization/hyper-v-on-windows/reference/hyper-v-architecture).
-- Microsoft Learn : [documentation Hyper-V pour Windows Server](https://learn.microsoft.com/windows-server/virtualization/hyper-v/hyper-v-overview).
+- Documentation Microsoft : Hyper-V sur Windows et Windows Server ; « Best Practices for running Linux on Hyper-V ».
+- Dépôt `hyperv-lab-platform` : ADR-002 (stockage), ADR-004 (permissions), runbook de création d'une VM Linux de génération 2.
