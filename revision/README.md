@@ -17,3 +17,5 @@ Fiches outils et concepts, réécrites à chaque avancée des projets Kerlab. Fo
 | [Contrôle de conformité en PowerShell](concepts/conformite-powershell.md) | 2026-12-11 |
 | [Encodage et version des scripts PowerShell](concepts/encodage-scripts-powershell.md) | 2026-12-06 |
 | [Intégrité et authenticité](concepts/integrite-authenticite.md) | 2026-12-13 |
+| [VLAN et 802.1Q](concepts/vlan-8021q.md) | 2026-12-15 |
+| [Sécurité de niveau 2](concepts/securite-niveau-2.md) | 2026-12-15 |
