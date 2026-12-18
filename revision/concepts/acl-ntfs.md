@@ -1,5 +1,5 @@
 # ACL NTFS — fiche de révision
-> **Catégorie :** concept · **Version de référence :** NTFS, Windows 11 et Windows Server 2025 · **Mise à jour :** 2026-12-13 · **Projets liés :** hyperv-lab-platform ; active-directory-infrastructure (à venir)
+> **Catégorie :** concept · **Version de référence :** NTFS, Windows 11 et Windows Server 2025 · **Mise à jour :** 2026-12-18 · **Projets liés :** hyperv-lab-platform ; active-directory-infrastructure (à venir)
 
 ## L'essentiel
 - Chaque fichier ou dossier porte une **ACL** (liste) composée d'**ACE** (entrées) : qui (un SID), quels droits, quelle propagation, autoriser ou refuser.
@@ -38,7 +38,7 @@ Windows compare le jeton du processus (SID de l'utilisateur et de ses groupes) a
 
 - **Droits courants :** `F` contrôle total, `M` modification, `RX` lecture et exécution, `R` lecture, `W` écriture.
 - **CREATEUR PROPRIETAIRE :** gabarit remplacé, sur chaque nouvel objet, par le SID de celui qui le crée.
-- **Jeton filtré (UAC) :** sans élévation, un administrateur n'a pas les droits du groupe Administrateurs, mais garde ceux accordés à son nom.
+- **Jeton filtré (UAC) :** sans élévation, un administrateur n'a pas les droits du groupe Administrateurs, mais garde ceux accordés à son nom. Détail : [jeton d'accès et élévation](jeton-acces-windows.md).
 
 ## Commandes et chemins utiles
 ```powershell

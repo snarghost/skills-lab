@@ -1,5 +1,5 @@
 # Hyper-V — fiche de révision
-> **Catégorie :** outil · **Version de référence :** Hyper-V de Windows 11 Pro 26H2 et Windows Server 2025 · **Mise à jour :** 2026-12-13 · **Projets liés :** hyperv-lab-platform
+> **Catégorie :** outil · **Version de référence :** Hyper-V de Windows 11 Pro 26H2 et Windows Server 2025 · **Mise à jour :** 2026-12-18 · **Projets liés :** hyperv-lab-platform
 
 ## L'essentiel
 - Hyper-V est un hyperviseur de **type 1** : il tourne directement sur le matériel ; Windows lui-même devient la **partition racine**, les VM sont des **partitions enfants**.
@@ -32,6 +32,9 @@
   - **fixe** : tout l'espace réservé à la création ; performances prévisibles ;
   - **dynamique** : grossit avec les écritures ; économe, mais risque de **surallocation** ;
   - **différenciation** : enfant lié à un parent en lecture seule ; le parent ne doit jamais être modifié ; un point de contrôle crée un disque de différenciation (`.avhdx`).
+- **Taille de bloc d'un VHDX dynamique :** 32 Mo par défaut. Un bloc à peine rempli reste alloué, et le compactage ne libère que les blocs vides ; des blocs de 1 Mo réduisent cette perte.
+- **vTPM** (Trusted Platform Module virtuel) : ses clés sont protégées par des certificats de l'hôte. Sans leur export, la VM ne démarre pas sur un autre hôte.
+- **Échange de paires clé-valeur :** service par lequel une VM communique son adresse IP à l'hôte ; sous Ubuntu, paquet `linux-cloud-tools-virtual`.
 - **Mémoire dynamique :** démarrage, minimum, maximum, tampon, poids. Ajout à chaud et « ballon » pour reprendre la mémoire au repos. C'est la **somme des mémoires de démarrage** qui doit tenir dans la mémoire de l'hôte.
 - **Services d'intégration :** pulsation, arrêt propre, synchronisation de l'heure, échange de données, VSS (sauvegarde cohérente), services d'invité.
 - **Compte virtuel :** `NT VIRTUAL MACHINE\<VMId>`, un par VM ; Hyper-V pose son ACE `(R,W)` sur le VHDX au rattachement.
@@ -54,6 +57,17 @@ Set-VMFirmware -VMName KER-TST01 -FirstBootDevice (Get-VMHardDiskDrive -VMName K
 Get-VM KER-TST01 | Format-List State, MemoryAssigned, MemoryDemand, VMId
 Get-VMIntegrationService -VMName KER-TST01
 Get-VHD <chemin>.vhdx | Format-List VhdType, Size, FileSize
+
+# Déployer depuis une image, déplacer, compacter
+Copy-Item <image>.vhdx <disque>.vhdx
+Set-ItemProperty <disque>.vhdx -Name IsReadOnly -Value $false   # la copie hérite de la lecture seule
+Move-VMStorage -VMName KER-IMG01 -DestinationStoragePath 'D:\Hyper-V\Images\KER-IMG01'
+Optimize-VHD -Path <disque>.vhdx -Mode Full                     # VM éteinte
+Convert-VHD -Path <ancien>.vhdx -DestinationPath <nouveau>.vhdx -VHDType Dynamic -BlockSizeBytes 1MB
+
+# Agir dans une VM Windows sans réseau (PowerShell Direct)
+Invoke-Command -VMName KER-IMG01 -Credential Administrator -ScriptBlock { hostname }
+Set-VM KER-IMG01 -AutomaticCheckpointsEnabled $false            # activés par défaut sur Windows client
 
 # Arrêter
 Stop-VM KER-TST01            # arrêt propre par les services d'intégration
@@ -79,6 +93,8 @@ Stop-VM KER-TST01 -TurnOff   # coupure brutale, en dernier recours
 - Redémarrer l'hôte arrête toutes ses VM.
 - Un VHDX copié à la main n'a pas l'ACE du compte virtuel : « accès refusé » au démarrage. Le rattacher par Hyper-V.
 - Désactiver Secure Boot pour « faire démarrer » une VM Linux : mauvais réflexe, changer de modèle.
+- `Running` ne prouve pas que le système a démarré : vérifier la pulsation ou la console.
+- Une VM créée à partir d'un disque copié reçoit une nouvelle adresse MAC : une configuration réseau liée à l'ancienne ne s'applique plus.
 - Deux sources d'heure (hôte et NTP) dans une VM : l'horloge saute, Kerberos refuse au-delà de 5 minutes d'écart.
 
 ## Méthode de dépannage
@@ -103,4 +119,5 @@ Stop-VM KER-TST01 -TurnOff   # coupure brutale, en dernier recours
 
 ## Références
 - Documentation Microsoft : Hyper-V sur Windows et Windows Server ; « Best Practices for running Linux on Hyper-V ».
-- Dépôt `hyperv-lab-platform` : ADR-002 (stockage), ADR-004 (permissions), runbook de création d'une VM Linux de génération 2.
+- Dépôt `hyperv-lab-platform` : ADR-002 (stockage), ADR-004 (permissions), ADR-007 (images de référence), runbooks de création d'une VM Linux et des images.
+- Fiche liée : [images de référence et généralisation](../concepts/generalisation-images.md).
