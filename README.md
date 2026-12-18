@@ -1,4 +1,3 @@
-cat > README.md << 'EOF'
 # Skills Lab — portfolio infrastructure
 > Projets d'infrastructure réseau, systèmes, sécurité, cloud et DevOps, construits autour du SI (système d'information) d'une entreprise fictive : **Kerlab**.
 
@@ -7,7 +6,7 @@ Kerlab est une PME (petite ou moyenne entreprise) fictive d'environ 80 salariés
 ## Projets
 | # | Projet | Dépôt | Statut | Version | Compétences |
 |---|---|---|---|---|---|
-| P0 | Socle de virtualisation | [hyperv-lab-platform](https://github.com/snarghost/hyperv-lab-platform) | En réalisation | — | Hyper-V, PowerShell, commutateurs virtuels, VLAN (Virtual LAN), images de référence |
+| P0 | Socle de virtualisation | [hyperv-lab-platform](https://github.com/snarghost/hyperv-lab-platform) | En réalisation | — | Hyper-V, PowerShell, commutateurs virtuels, VLAN (Virtual LAN), images de référence Windows Server 2025 et Ubuntu Server, Sysprep, cloud-init |
 | P1 | Réseau multi-sites | `multisite-network-opnsense` | Prévu | — | OPNsense, routage inter-VLAN, VPN (Virtual Private Network) IPsec/WireGuard, OSPF (Open Shortest Path First) |
 | P2 | Identité et services Windows | `active-directory-infrastructure` | Prévu | — | AD DS (Active Directory Domain Services), DNS, DHCP, GPO (Group Policy Objects), PKI (Public Key Infrastructure) |
 | P3 | Supervision | `monitoring-zabbix` | Prévu | — | Zabbix, SNMP (Simple Network Management Protocol), Prometheus, Grafana |
@@ -54,4 +53,3 @@ skills-lab/
 ├── _templates/      # modèles : README de projet, ADR, runbook, fiche
 └── zabbix/          # lab Zabbix antérieur, intégré à P3
 ```
-EOF

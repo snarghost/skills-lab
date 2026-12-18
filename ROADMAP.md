@@ -13,7 +13,7 @@ Kerlab est une PME (petite ou moyenne entreprise) fictive d'environ 80 salariés
 | Siège | `10.10.0.0/16` |
 | Agence | `10.20.0.0/16` |
 | AWS | `10.30.0.0/16` |
-| Interconnexion opérateur simulée | `172.16.0.0/24` |
+| Interconnexion opérateur simulée | `100.64.0.0/24` (plage partagée des opérateurs, RFC 6598) |
 
 ## Projets
 
